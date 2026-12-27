@@ -1,5 +1,5 @@
-import { applyStaticI18n, localizeError, t, toggleLang } from './i18n.js?v=42';
-import { renderQRSvg } from './qr.js?v=42';
+import { applyStaticI18n, localizeError, t, toggleLang } from './i18n.js?v=45';
+import { renderQRSvg } from './qr.js?v=45';
 
 const $ = (id) => document.getElementById(id);
 
@@ -228,7 +228,15 @@ function pinnedCollapsedStorageKey() {
 
 function loadPinnedCollapsed() {
   try {
-    return localStorage.getItem(pinnedCollapsedStorageKey()) === '1';
+    const current = localStorage.getItem(pinnedCollapsedStorageKey());
+    if (current === '1') return true;
+    if (current === '0') return false;
+    if (state.multiSpace && state.spaceId === 'default') {
+      const legacy = localStorage.getItem(PINNED_COLLAPSED_KEY);
+      if (legacy === '1') return true;
+      if (legacy === '0') return false;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -236,9 +244,10 @@ function loadPinnedCollapsed() {
 
 function savePinnedCollapsed() {
   try {
-    const key = pinnedCollapsedStorageKey();
-    if (state.pinnedCollapsed) localStorage.setItem(key, '1');
-    else localStorage.removeItem(key);
+    localStorage.setItem(
+      pinnedCollapsedStorageKey(),
+      state.pinnedCollapsed ? '1' : '0'
+    );
   } catch {}
 }
 
@@ -264,6 +273,7 @@ function syncPinnedHeader() {
     header.classList.add('hidden');
     header.innerHTML = '';
     list.classList.remove('pinned-collapsed');
+    syncListSubbar();
     return;
   }
 
@@ -297,6 +307,7 @@ function syncPinnedHeader() {
       });
     }
   }
+  syncListSubbar();
 }
 
 function getAttachments(item) {
@@ -1159,6 +1170,8 @@ function resetWorkspaceState() {
   state.activeEditCancel = null;
   $('pinned-header').classList.add('hidden');
   $('pinned-header').innerHTML = '';
+  $('todo-clear-btn').classList.add('hidden');
+  $('list-subbar').classList.add('hidden');
   $('item-list').classList.remove('pinned-collapsed');
 
   resetDeleteConfirm();
@@ -1839,35 +1852,38 @@ function renderStats() {
   syncTodoClearBar();
 }
 
+function syncListSubbar() {
+  const subbar = $('list-subbar');
+  const pinned = $('pinned-header');
+  const clear = $('todo-clear-btn');
+  if (!subbar || !pinned || !clear) return;
+  const hasVisibleChild =
+    !pinned.classList.contains('hidden') || !clear.classList.contains('hidden');
+  subbar.classList.toggle('hidden', !hasVisibleChild);
+}
+
 function syncTodoClearBar() {
-  const bar = $('todo-clear-bar');
   const btn = $('todo-clear-btn');
   const doneCount = (state.stats && state.stats.todoDoneCount) || 0;
   const show = state.filterType === 'todo' && doneCount > 0;
-  bar.classList.toggle('hidden', !show);
+  btn.classList.toggle('hidden', !show);
   if (show) {
     btn.textContent = state.clearDoneConfirm
       ? t('confirmClear')
       : t('clearCompleted', { n: doneCount });
   }
+  syncListSubbar();
 }
 
 function syncComposerMode() {
-  const isTodoTab = state.filterType === 'todo';
-  $('msg-input').placeholder = t(isTodoTab ? 'composerTodoPlaceholder' : 'composerPlaceholder');
+  $('msg-input').placeholder = t('composerPlaceholder');
   const todoBtn = $('send-todo-btn');
   const sendBtn = $('send-btn');
   todoBtn.classList.remove('hidden');
-  todoBtn.classList.toggle('is-normal', isTodoTab);
-  todoBtn.title = t(isTodoTab ? 'composerNormalTitle' : 'todoTitle');
+  todoBtn.title = t('todoTitle');
   todoBtn.setAttribute('aria-label', todoBtn.title);
-  if (isTodoTab) {
-    todoBtn.textContent = t('composerNormal');
-    sendBtn.textContent = t('composerSendTodo');
-  } else {
-    todoBtn.innerHTML = `${ICONS.toTodo}<span>${t('todo')}</span>`;
-    sendBtn.textContent = t('send');
-  }
+  todoBtn.innerHTML = `${ICONS.toTodo}<span>${t('todo')}</span>`;
+  sendBtn.textContent = t('send');
 }
 
 function syncListVisibility() {
@@ -3299,7 +3315,7 @@ async function handlePasteAndSend() {
         return;
       }
       if (textContent.trim()) {
-        await sendTextMessage(textContent, state.filterType === 'todo');
+        await sendTextMessage(textContent, false);
         return;
       }
       showNotice(t('clipboardEmpty'));
@@ -3307,7 +3323,7 @@ async function handlePasteAndSend() {
     }
     const text = await navigator.clipboard.readText();
     if (!text.trim()) { showNotice(t('clipboardEmpty')); return; }
-    await sendTextMessage(text, state.filterType === 'todo');
+    await sendTextMessage(text, false);
   } catch {
     $('msg-input').focus();
     showNotice(t('clipboardDenied'));
@@ -5294,16 +5310,16 @@ function bindEvents() {
     if (!e.isComposing && !isTouchDevice()) {
       if (e.key === 'Enter' && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
-        handleSend(state.filterType !== 'todo');
+        handleSend(true);
       } else if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
-        handleSend(state.filterType === 'todo');
+        handleSend(false);
       }
     }
   });
 
-  $('send-todo-btn').addEventListener('click', () => handleSend(state.filterType !== 'todo'));
-  $('send-btn').addEventListener('click', () => handleSend(state.filterType === 'todo'));
+  $('send-todo-btn').addEventListener('click', () => handleSend(true));
+  $('send-btn').addEventListener('click', () => handleSend(false));
   $('paste-send-btn').addEventListener('click', handlePasteAndSend);
 
   $('pick-image-btn').addEventListener('click', () => $('image-input').click());
@@ -5518,6 +5534,13 @@ function bindEvents() {
     if (document.visibilityState === 'visible') onWakeup();
   });
   window.addEventListener('online', onWakeup);
+  window.addEventListener('storage', (e) => {
+    if (!state.authenticated || !e.key) return;
+    if (e.key === pinnedCollapsedStorageKey()) {
+      state.pinnedCollapsed = e.newValue === '1';
+      syncPinnedHeader();
+    }
+  });
 
   setInterval(refreshRelativeTimes, 60000);
 }
