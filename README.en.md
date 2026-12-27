@@ -2,86 +2,53 @@
 
 English | [简体中文](README.md)
 
-Tooko is a self-hosted cross-device transfer app for text, images, and files with a lightweight, orthogonal Todo mode. It ships as a single static Go binary with SQLite and an embedded vanilla HTML/CSS/JS PWA, using roughly 10 MB of RAM in typical use.
+A self-hosted cross-device transfer app for text, images, and files, with the ability to turn any item into a Todo. Ships as a single static Go binary with SQLite and an embedded vanilla HTML/CSS/JS PWA, using roughly 10 MB of RAM in typical use.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/preview-light.png">
+  <img alt="Tooko interface preview" src="docs/preview-light.png">
+</picture>
 
 ## Features
 
-- **Real-time multi-device sync**: WebSocket incremental updates, application-level `ping`/`pong` heartbeat, wake-up diff on `visibilitychange`/`pageshow`/`focus`/`online`, 5-second fallback polling while disconnected, and keyed DOM reconciliation for zero-flicker updates.
-- **Frictionless capture**: global `Ctrl+V` paste, drag and drop, a staged attachment queue with failed-upload recovery, multi-attachment cards (mixed images and files with optional remarks), quick-send Todo (`Alt+Enter` or the Todo button), and PWA Web Share Target support.
-- **Orthogonal Todo & organization**: convert text, images, or files into Todos without changing their underlying type; remark-first attachment Todo cards; active Todos and pinned attachments exempt from automatic cleanup; collapsible pinned group and long-press drag-to-reorder within pinned or unpinned items; inline text editing; image gallery with swipe and double-tap/click zoom lightbox.
-- **Storage & per-space policies**: click the topbar storage counter to open a storage popover with attachment count/byte breakdown, the six largest attachment cards with inline delete, one-click purge of expirable attachments, per-space retention controls (`7d` / `30d` / `90d` / Permanent, with an option to sync existing temporary attachments), per-item expiry actions with 2-click confirmation (`Extend`, `Permanent`, reversible `Reset`), optional per-space storage quotas, one-time host invite links, and reversible suspension/enabling of dynamic spaces.
-- **Persistent temporary shares**: SQLite-backed read-only links that survive restarts, 10-minute / 1-hour / 24-hour TTL presets, offline SVG QR codes, and one-click revocation.
-- **Privacy, themes & bilingual UI**: single-password session with rolling renewal or fixed expiry, optional Bearer API token, rate-limited login, same-origin checks on state-changing routes, SVG and other non-raster files forced to sandboxed downloads, light / dark / system theme toggle, and `zh-CN` / `en` auto-detection with a manual switch.
+- **Real-time multi-device sync**: live updates over WebSocket, automatic catch-up sync when returning to the foreground, fallback polling while disconnected, and in-place item updates without list flicker.
+- **Quick capture**: global `Ctrl+V` paste, drag and drop, staged attachment queue with retry on failure, mixed multi-attachment cards with optional remarks, and PWA Web Share Target support.
+- **Todo & organization**: convert any text, image, or file item into a Todo (attachment Todos with remarks show the remark first); inline text editing, collapsible pinned group, long-press drag-to-reorder, and image zoom lightbox.
+- **Temporary shares**: SQLite-backed read-only links that survive restarts, with 10-minute / 1-hour / 24-hour TTL presets, offline SVG QR codes, and one-click revocation.
+- **Spaces & storage control**: multi-space isolation, one-time invite links, storage breakdown, and per-space retention policies (see "Spaces & Storage Policy" below).
+- **Privacy & UI**: single-password session, optional Bearer API token, login rate limiting, same-origin checks on state-changing routes, sandboxed downloads for SVG and non-raster files, light / dark / system themes, and `zh-CN` / `en` switching.
 
 ## Quick Start
 
 ### Docker Compose
 
-Requires Docker Engine with the Compose plugin.
+Requires Docker Engine with the Compose plugin:
 
 ```bash
 git clone https://github.com/Fl4tsnark/Tooko.git && cd Tooko
 cp .env.example .env
-# Edit .env and set TOOKO_PASSWORD.
+# Edit .env and set TOOKO_PASSWORD
 docker compose up -d --build
 ```
 
-Open `http://localhost:8080` or the port configured by `TOOKO_PORT`.
+Open `http://localhost:8080` (or the port configured via `TOOKO_PORT`).
 
 ### Local Go Binary
 
-Requires Go 1.24 or newer.
+Requires Go 1.24 or newer:
 
 ```bash
 CGO_ENABLED=0 go build -o tooko ./cmd/tooko
 TOOKO_PASSWORD='change-me-to-a-strong-password' ./tooko
 ```
 
-Open `http://localhost:8080`. Local data defaults to `./data`.
+Listens on `http://localhost:8080` by default and stores data in `./data`.
 
-## Environment Variables
+<details>
+<summary>Reverse proxy examples (Caddy / Nginx)</summary>
 
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `TOOKO_PASSWORD` | empty | Web login password. Required by `docker-compose.yml`; an empty value disables web authentication. Changing it invalidates existing browser sessions. |
-| `TOOKO_API_TOKEN` | empty | Optional token for `Authorization: Bearer <token>` access from CLI tools and automation. |
-| `TOOKO_SPACES` | empty | Optional JSON array of extra isolated spaces (for example `[{"id":"work","password":"work-password","fileRetentionDays":30,"maxStorageMB":2048}]`). Requires `TOOKO_PASSWORD` for the `default` space; each space needs a distinct `id` and `password`, plus optional `apiToken`, `fileRetentionDays`, and `maxStorageMB` overrides. |
-| `TOOKO_PORT` | `8080` | HTTP listen port and the host port published by Compose. |
-| `TOOKO_DATA_DIR` | `./data` | Directory for SQLite, uploads, and `.secret`. The container image sets this to `/data`. |
-| `TOOKO_FILE_RETENTION_DAYS` | `7` | Automatic cleanup age for images and files. `0` disables cleanup. Text is always retained; pinned items and incomplete Todos are skipped. |
-| `TOOKO_MAX_UPLOAD_MB` | `256` | Per-file upload limit in MB. |
-| `TOOKO_MAX_BATCH_MB` | `TOOKO_MAX_UPLOAD_MB × 4` | Per-request total upload limit in MB. Must be at least `TOOKO_MAX_UPLOAD_MB` when both are non-zero; `0` disables the batch limit. |
-| `TOOKO_MAX_STORAGE_MB` | `0` | Default per-space storage quota in MB. `0` means unlimited; override per space with `maxStorageMB` in `TOOKO_SPACES`. |
-| `TOOKO_SESSION_DAYS` | `0` | `0` makes the server-side session non-expiring and uses a rolling 400-day browser cookie; a positive integer sets a fixed session lifetime in days. |
-| `TOOKO_TRUST_PROXY` | `false` | Trust `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Real-IP` for client IP and HTTPS detection. Set `true` only behind a trusted Caddy/Nginx/Traefik reverse proxy. |
-
-`TZ` in `.env.example` only sets the container time zone and is not read by the Go configuration loader.
-
-## Multi-Space Isolation
-
-Set `TOOKO_SPACES` to a JSON array to run multiple logically isolated spaces on one instance. `TOOKO_PASSWORD` (and optional `TOOKO_API_TOKEN`) always configures the `default` space. Each additional entry needs a unique `id`, its own distinct `password`, and may include an `apiToken`:
-
-```bash
-TOOKO_PASSWORD='default-password'
-TOOKO_SPACES='[{"id":"work","password":"work-password","apiToken":"optional-work-token","fileRetentionDays":30,"maxStorageMB":2048}]'
-```
-
-`TOOKO_SPACES` continues to work alongside dynamic spaces created at runtime from admin invite links.
-
-- **Login and UI**: Sign in with the space's password; there is no space picker. In multi-space mode, the topbar shows a subtle `· <space>` indicator, and each space keeps its own composer draft.
-- **Dynamic spaces & invite links**: In addition to static `TOOKO_SPACES` entries, the host (`default` space) can open the storage popover and click `+ Invite` to create one-time invite links (`/join/<token>`). Each invite optionally suggests a space ID and carries a file-retention default plus a 1-hour / 24-hour / 7-day TTL. Recipients open the link, choose a space ID and password, and enter their new space. Dynamic credentials are stored as PBKDF2-SHA256 hashes with per-space salts; zero plaintext passwords are stored. Active invites can be listed and revoked in the same popover.
-- **Reversible suspension**: The host (`default` space) can suspend or re-enable dynamic spaces from the storage popover with 2-click confirmation. Suspending disconnects active sessions and blocks new logins for that space while keeping its data intact.
-- **Per-space policy overrides**: `fileRetentionDays` and `maxStorageMB` can be set on any entry in `TOOKO_SPACES`; omitted or `null` values inherit the global defaults. Every space can also change its own retention period at runtime (`PATCH /api/storage/policy`, `7d` / `30d` / `90d` / permanent, optionally applying it to existing temporary attachments); changes are stored in SQLite `space_policies` and survive restarts. The host can adjust any space's retention or optional storage quota.
-- **Storage popover & per-item expiry**: click the topbar storage counter to inspect bytes, the largest attachments, and expirable items. Every space independently manages its own retention period (`7d` / `30d` / `90d` / permanent) and can optionally sync the new default to existing temporary attachments. Per-item expiry actions require a second inline confirmation (`Confirm`, auto-resetting after 3 seconds): temporary attachments can be extended by 7 or 30 days, kept permanently, or reset to the space default when extended beyond it; permanent attachments can be reset to the space default. The host (`default` space) additionally sees the collapsible spaces section for one-time invites, quotas, and suspension.
-- **Sessions and removal**: Rotating a space's password invalidates sessions for that space only. Suspending a dynamic space blocks access until it is re-enabled. Removing a space from `TOOKO_SPACES` blocks access to it; its existing data is not deleted automatically.
-- **Security boundary**: Multi-space provides logical isolation on a shared instance. On-disk storage (`tooko.db` and `files/`) is unencrypted and readable by the server administrator, and shared browser profiles or devices are not separate security boundaries.
-- **Downgrades**: Do not downgrade a database containing active multi-space data to an older unscoped binary.
-
-## Reverse Proxy & HTTPS
-
-Tooko serves HTTP. Terminate TLS at a reverse proxy and forward both HTTP and WebSocket traffic. Set `TOOKO_TRUST_PROXY=true` only when requests reach Tooko exclusively through a trusted proxy.
-
-Caddy:
+Caddy (handles TLS and WebSocket upgrades automatically; use `tooko:8080` if sharing a Docker network):
 
 ```caddyfile
 tooko.example.com {
@@ -90,9 +57,7 @@ tooko.example.com {
 }
 ```
 
-Caddy handles certificates and WebSocket upgrades automatically. If the proxy runs in the same Docker network, proxy to `tooko:8080` instead.
-
-Nginx:
+Nginx (size `client_max_body_size` for the full batch limit: default `4 × 256 MB = 1024 MB`, so `1100m` leaves multipart headroom; with `TOOKO_MAX_BATCH_MB=0`, allow `32 × TOOKO_MAX_UPLOAD_MB` plus overhead):
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -121,100 +86,107 @@ server {
 }
 ```
 
-Size `client_max_body_size` for the full batch limit, not just a single file: the default batch is `4 × 256 MB = 1024 MB`, so `1100m` leaves room for multipart overhead. If you change `TOOKO_MAX_BATCH_MB`, match it; with `TOOKO_MAX_BATCH_MB=0` (unlimited batches), allow up to `32 × TOOKO_MAX_UPLOAD_MB` plus overhead.
+</details>
 
-## API & Automation
-
-Set the base URL and API token:
+<details>
+<summary>HTTP API & Apple Shortcuts examples</summary>
 
 ```bash
 export TOOKO_URL="https://tooko.example.com"
 export TOOKO_TOKEN="replace-with-your-api-token"
-```
 
-Send text:
-
-```bash
-curl -sS -X POST "$TOOKO_URL/api/messages/text" \
-  -H "Authorization: Bearer $TOOKO_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"content":"hello from curl"}'
-```
-
-Create a Todo:
-
-```bash
+# Send text / Todo
 curl -sS -X POST "$TOOKO_URL/api/messages/text" \
   -H "Authorization: Bearer $TOOKO_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"content":"Ship the release","isTodo":true}'
-```
 
-Upload a file with a remark:
-
-```bash
+# Upload attachment (optional content remark, isTodo=1)
 curl -sS -X POST "$TOOKO_URL/api/messages/upload" \
   -H "Authorization: Bearer $TOOKO_TOKEN" \
   -F "file=@./report.pdf" \
   -F "content=Quarterly report"
-```
 
-Add `-F "isTodo=1"` to upload the attachment as a Todo. For existing items, `PATCH /api/messages/{id}` accepts `content`, `pinned`, `isTodo`, and `completed`.
+# Update an item (content / pinned / isTodo / completed)
+curl -sS -X PATCH "$TOOKO_URL/api/messages/42" \
+  -H "Authorization: Bearer $TOOKO_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"pinned":true}'
 
-Create and revoke temporary shares for item `42`:
-
-```bash
+# Create / revoke temporary shares (ttlMinutes max 1440)
 curl -sS -X POST "$TOOKO_URL/api/messages/42/share" \
   -H "Authorization: Bearer $TOOKO_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"ttlMinutes":60}'
-
-# Revoke one share link.
 curl -sS -X DELETE "$TOOKO_URL/api/shares/<token>" \
   -H "Authorization: Bearer $TOOKO_TOKEN"
-
-# Revoke every active share for an item.
 curl -sS -X DELETE "$TOOKO_URL/api/messages/42/shares" \
   -H "Authorization: Bearer $TOOKO_TOKEN"
 ```
 
-Share TTLs are capped at 1440 minutes. The create response includes `token`, `url`, and `expiresAt`.
+Apple Shortcuts: use **Get Contents of URL** with method `POST` and header `Authorization: Bearer <token>`; send JSON (`content`, `isTodo`) for text or a Form body (`file`, `content`) for attachments.
 
-### Apple Shortcuts
+</details>
 
-Use **Get Contents of URL** with method `POST`, URL `https://tooko.example.com/api/messages/text`, header `Authorization: Bearer <token>`, and a JSON body containing `content` and optional `isTodo`. For attachments, use a Form request body with a `file` field and optional `content` remark. Keep the API token inside the shortcut and avoid sharing the shortcut with untrusted people.
+## Environment Variables
 
-## Data, Backup & Upgrades
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `TOOKO_PASSWORD` | empty | Web login password (`default` space); empty disables web auth, changing it invalidates existing sessions |
+| `TOOKO_API_TOKEN` | empty | Optional `Authorization: Bearer <token>` credential for CLI and automation |
+| `TOOKO_SPACES` | empty | Optional JSON array of extra isolated spaces (example below) |
+| `TOOKO_PORT` | `8080` | HTTP listen port and Compose published port |
+| `TOOKO_DATA_DIR` | `./data` | Directory for SQLite, uploaded files, and `.secret` (set to `/data` in container) |
+| `TOOKO_FILE_RETENTION_DAYS` | `7` | Attachment cleanup age in days; `0` keeps forever; text, pinned items, and incomplete Todos are skipped |
+| `TOOKO_MAX_UPLOAD_MB` | `256` | Per-file upload limit in MB |
+| `TOOKO_MAX_BATCH_MB` | `upload × 4` | Per-request total upload limit in MB; `0` disables the batch total limit |
+| `TOOKO_MAX_STORAGE_MB` | `0` | Default per-space storage quota in MB; `0` means unlimited |
+| `TOOKO_SESSION_DAYS` | `0` | `0` keeps server tokens non-expiring with a rolling 400-day cookie; positive integers set fixed days |
+| `TOOKO_TRUST_PROXY` | `false` | Trust proxy headers for client IP and HTTPS detection; enable only behind a trusted reverse proxy |
 
-Compose mounts `./data` to `/data`. It contains:
+`TZ` in `.env.example` only sets the container time zone.
 
-- `tooko.db`: SQLite database for messages, Todos, shares, per-space policy overrides, and metadata.
-- `files/`: uploaded images and files.
-- `.secret`: generated HMAC key for session cookies.
+## Spaces & Storage Policy
 
-Stop the container before backing up `./data` so SQLite and its WAL files are consistent:
+Static spaces defined via `TOOKO_SPACES` and runtime dynamic spaces can be used together on one instance. `TOOKO_PASSWORD` always belongs to the host `default` space:
 
 ```bash
-docker compose stop
-tar -czf tooko-backup.tar.gz ./data
-docker compose start
+TOOKO_PASSWORD='default-password'
+TOOKO_SPACES='[{"id":"work","password":"work-password","apiToken":"optional-token","fileRetentionDays":30,"maxStorageMB":2048}]'
 ```
 
-To upgrade, update the source and rebuild:
+- **Direct password login & isolation**: sign in with a space's password directly with no public space list. In multi-space mode, the topbar shows a `· <space>` indicator, and drafts, items, shares, and stats stay isolated per space. Rotating a space password invalidates sessions for that space only.
+- **One-time invites & dynamic spaces**: the host (`default` space) can click `+ Invite` in the storage popover to create a one-time link (`/join/<token>`) with an optional suggested space ID, default retention days, and a 1-hour / 24-hour / 7-day TTL, and revoke active invites at any time. Invitees pick their own space name and password; dynamic passwords are stored as salted PBKDF2-SHA256 hashes with zero plaintext saved.
+- **Reversible suspension**: the host can suspend or re-enable dynamic spaces from the storage popover with 2-click confirmation. Suspending disconnects active sessions and blocks logins and public shares while keeping existing data intact. Removing a space from `TOOKO_SPACES` likewise blocks access without deleting stored data.
+- **Storage popover & retention controls**: click the topbar storage counter to inspect image/file and kept/expirable totals, delete any of the six largest attachments inline, or purge expirable attachments. Every space can set its own retention period (`7d` / `30d` / `90d` / Permanent, optionally updating existing temporary attachments) persisted in SQLite, and adjust individual attachment expiry with 2-click confirmation (`Extend 7d` / `30d`, `Permanent`, or `Reset`). The host can adjust any space's retention period and storage quota.
+
+## Notes & Limitations
+
+- **HTTP only**: Tooko does not terminate TLS. Run it behind Caddy, Nginx, or Traefik for HTTPS, and set `TOOKO_TRUST_PROXY=true` only when traffic enters exclusively through a trusted proxy.
+- **Unencrypted on-disk storage**: `data/tooko.db` and `data/files/` are stored in plaintext and remain readable by the server administrator.
+- **Logical isolation boundary**: multi-space separates workspaces logically on a shared instance rather than providing encrypted multi-tenant isolation; shared browser profiles or devices are not separate security boundaries.
+- **Single-instance design**: relies on local SQLite and filesystem storage and does not support multi-node clustering. Do not downgrade a database containing multi-space data to an older unscoped binary.
+
+## Backup, Upgrades & Development
+
+The `./data` volume holds `tooko.db`, `files/`, and the session signing key `.secret`. Stop the container before backing up so SQLite WAL state is consistent:
 
 ```bash
-git pull
-docker compose up -d --build
+docker compose stop && tar -czf tooko-backup.tar.gz ./data && docker compose start
 ```
 
-Automatic idempotent database migrations run at startup. Back up `./data` before upgrading. Changing `TOOKO_PASSWORD` invalidates existing browser sessions.
+Upgrade (idempotent database migrations run automatically at startup; back up `./data` first):
 
-## Development & Testing
+```bash
+git pull && docker compose up -d --build
+```
+
+Local checks and tests:
 
 ```bash
 node --check web/static/*.js
-go test -v ./...
 go vet ./...
+go test -count=1 ./...
 ```
 
 ## License
