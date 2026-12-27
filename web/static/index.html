@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f8f8f7" />
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem('tooko-theme') || 'system';
+        var dark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        var cs = document.querySelector('meta[name="color-scheme"]');
+        if (cs) cs.setAttribute('content', dark ? 'dark' : 'only light');
+        var tc = document.querySelector('meta[name="theme-color"]');
+        if (tc) tc.setAttribute('content', dark ? '#121212' : '#f3f3f1');
+      } catch (e) {}
+    })();
+  </script>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Tooko" />
+  <title>Tooko</title>
+  <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=2" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=2" />
+  <link rel="shortcut icon" type="image/png" href="/icon-512.png?v=2" />
+  <link rel="apple-touch-icon" sizes="512x512" href="/icon-512.png?v=2" />
+  <link rel="manifest" href="/manifest.json?v=2" />
+<link rel="stylesheet" href="/style.css?v=42" />
+</head>
+<body>
+  <!-- Auth Gate -->
+  <div id="login-view" class="login-view hidden" aria-hidden="true">
+    <form id="login-form" class="login-card" autocomplete="on">
+      <img src="/icon-192.png?v=2" alt="Tooko" class="login-logo" />
+      <h1 class="login-title">Tooko</h1>
+      <div class="login-field">
+        <input
+          id="login-password"
+          type="password"
+          name="password"
+          placeholder="密码"
+          data-i18n-placeholder="loginPassword"
+          autocomplete="current-password"
+          required
+        />
+      </div>
+      <div id="login-error" class="login-error hidden"></div>
+      <button id="login-submit" type="submit" class="btn-primary login-btn" data-i18n="loginSubmit">进入</button>
+    </form>
+  </div>
+
+  <!-- Main Workspace -->
+  <div id="app-view" class="app-page hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <img src="/icon-192.png?v=2" alt="Tooko" class="brand-logo" />
+          <span class="brand-name">Tooko</span>
+          <span id="space-badge" class="space-badge hidden"></span>
+          <span id="ws-dot" class="ws-dot" title="连接中" data-i18n-title="wsConnecting"></span>
+        </div>
+
+        <div class="topbar-right">
+          <button id="storage-text" type="button" class="storage-btn" title="已用文件空间" data-i18n-title="storageUsed" aria-expanded="false" aria-haspopup="dialog">
+            <span id="storage-value">0 B</span>
+          </button>
+          <button id="lang-toggle" type="button" class="icon-btn lang-btn" title="Switch language" aria-label="Switch language">EN</button>
+          <button id="theme-toggle" type="button" class="icon-btn" title="切换主题" aria-label="切换主题">
+            <svg id="theme-icon-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            <svg id="theme-icon-sun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l1.41 1.41"/></svg>
+            <svg id="theme-icon-moon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
+          <button id="logout-btn" type="button" class="icon-btn hidden" title="退出" aria-label="退出" data-i18n-title="signOut" data-i18n-aria-label="signOut">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </div>
+
+        <div id="storage-popover" class="storage-popover hidden" role="dialog" aria-label="存储空间" data-i18n-aria-label="storageHeading"></div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Compact Composer -->
+      <section class="composer" aria-label="发送" data-i18n-aria-label="composerLabel">
+        <textarea
+          id="msg-input"
+          class="composer-input"
+          rows="3"
+          placeholder="写点什么，或粘贴 / 拖入文件"
+          data-i18n-placeholder="composerPlaceholder"
+        ></textarea>
+
+        <div id="pending-bar" class="pending-bar hidden"></div>
+
+        <div id="upload-bar" class="upload-bar hidden">
+          <div class="upload-meta">
+            <span id="upload-name" class="upload-name"></span>
+            <span class="upload-right">
+              <span id="upload-pct" class="upload-pct">0%</span>
+              <button id="upload-cancel" type="button" class="text-btn" data-i18n="cancel">取消</button>
+            </span>
+          </div>
+          <div class="upload-track"><div id="upload-fill" class="upload-fill"></div></div>
+        </div>
+
+        <div class="composer-bar">
+          <div class="composer-tools">
+            <input id="image-input" type="file" accept="image/*" multiple class="sr-only" />
+            <input id="file-input" type="file" multiple class="sr-only" />
+
+            <button id="paste-send-btn" type="button" class="tool-btn" title="读取剪贴板并发送" data-i18n-title="pasteTitle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+              <span data-i18n="paste">粘贴</span>
+            </button>
+            <button id="pick-image-btn" type="button" class="tool-btn" title="上传图片" data-i18n-title="imageTitle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+              <span data-i18n="image">图片</span>
+            </button>
+            <button id="pick-file-btn" type="button" class="tool-btn" title="上传文件" data-i18n-title="fileTitle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              <span data-i18n="file">文件</span>
+            </button>
+          </div>
+
+          <div class="composer-actions">
+            <button id="send-todo-btn" type="button" class="send-todo-btn" title="发送为待办 (Alt+Enter)" data-i18n-title="todoTitle" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m9 12 2 2 4-4"/></svg>
+              <span data-i18n="todo">待办</span>
+            </button>
+            <button id="send-btn" type="button" class="btn-primary send-btn" disabled data-i18n="send">发送</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slim Filter + Search -->
+      <section class="toolbar" aria-label="筛选与搜索" data-i18n-aria-label="filterSearch">
+        <div class="filter-tabs" role="tablist">
+          <button type="button" class="filter-tab active" data-type="all"><span data-i18n="tabAll">全部</span><span class="tab-cnt" id="cnt-all">0</span></button>
+          <button type="button" class="filter-tab" data-type="text"><span data-i18n="tabText">文本</span><span class="tab-cnt" id="cnt-text">0</span></button>
+          <button type="button" class="filter-tab" data-type="image"><span data-i18n="tabImages">图片</span><span class="tab-cnt" id="cnt-image">0</span></button>
+          <button type="button" class="filter-tab" data-type="file"><span data-i18n="tabFiles">文件</span><span class="tab-cnt" id="cnt-file">0</span></button>
+          <button type="button" class="filter-tab" data-type="todo"><span data-i18n="tabTodo">待办</span><span class="tab-cnt" id="cnt-todo">0</span></button>
+        </div>
+
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search-input" type="search" placeholder="搜索" data-i18n-placeholder="search" autocomplete="off" />
+          <button id="search-clear" type="button" class="search-clear hidden" aria-label="清除" data-i18n-aria-label="clear">&times;</button>
+        </div>
+      </section>
+
+      <!-- Todo Clear Completed Bar -->
+      <div id="todo-clear-bar" class="todo-clear-bar hidden">
+        <button id="todo-clear-btn" type="button" class="text-btn danger" data-i18n="clearCompletedPlain">清除已完成</button>
+      </div>
+
+      <!-- Empty State -->
+      <div id="empty-state" class="empty-state hidden" data-i18n="noItems">暂无内容</div>
+
+      <button id="pinned-header" type="button" class="pinned-header hidden" aria-expanded="true"></button>
+
+      <!-- Content List / Image Grid -->
+      <section id="item-list" class="item-list hidden" aria-live="polite"></section>
+
+      <div id="load-more-wrap" class="load-more-wrap hidden">
+        <button id="load-more-btn" type="button" class="load-more-btn" data-i18n="loadMore">加载更多</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Drag & Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-overlay-box" data-i18n="dropAttach">松开添加附件</div>
+  </div>
+
+  <!-- Lightbox -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-top">
+      <div id="lightbox-info" class="lightbox-info"></div>
+      <div class="lightbox-actions">
+        <button id="lightbox-copy" type="button" class="lightbox-btn" data-i18n="copy">复制</button>
+        <a id="lightbox-download" class="lightbox-btn" download data-i18n="download">下载</a>
+        <button id="lightbox-close" type="button" class="lightbox-btn" aria-label="关闭" data-i18n-aria-label="close">&times;</button>
+      </div>
+    </div>
+    <button id="lightbox-prev" type="button" class="lightbox-nav lightbox-prev" aria-label="上一张" data-i18n-aria-label="previous">&#8249;</button>
+    <div class="lightbox-stage">
+      <img id="lightbox-img" src="" alt="" />
+    </div>
+    <button id="lightbox-next" type="button" class="lightbox-nav lightbox-next" aria-label="下一张" data-i18n-aria-label="next">&#8250;</button>
+  </div>
+
+  <!-- Error Notice (only for failures) -->
+  <div id="notice" class="notice hidden" role="alert"></div>
+
+<script type="module" src="/app.js?v=42"></script>
+</body>
+</html>

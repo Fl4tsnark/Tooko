@@ -1,0 +1,7 @@
+/data/
+/tooko
+/tooko.exe
+*.db
+*.db-wal
+*.db-shm
+.env

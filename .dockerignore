@@ -1,0 +1,13 @@
+.git
+/data
+/tooko
+/tooko.exe
+*.db
+*.db-wal
+*.db-shm
+.env
+README.md
+/AGENTS.md
+README.en.md
+.env.example
+LICENSE
