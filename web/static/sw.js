@@ -1,11 +1,11 @@
-const CACHE_NAME = 'tooko-shell-v45';
+const CACHE_NAME = 'tooko-shell-v47';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/style.css?v=45',
-  '/app.js?v=45',
-  '/i18n.js?v=45',
-  '/qr.js?v=45',
+  '/style.css?v=47',
+  '/app.js?v=47',
+  '/i18n.js?v=47',
+  '/qr.js?v=47',
   '/manifest.json?v=2',
   '/icon-512.png?v=2',
   '/icon-192.png?v=2',

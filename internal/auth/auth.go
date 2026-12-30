@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -454,7 +455,7 @@ func (m *Manager) WithCredentialLock(fn func() error) error {
 func (m *Manager) dynamicSnapshot() []dynamicCredential {
 	m.dynMu.RLock()
 	defer m.dynMu.RUnlock()
-	return m.dynSpaces
+	return slices.Clone(m.dynSpaces)
 }
 
 func (m *Manager) dynamicSpace(spaceID string) (dynamicCredential, bool) {
@@ -718,9 +719,6 @@ func pruneTimes(times []time.Time, cutoff time.Time) []time.Time {
 
 func (m *Manager) clientIP(r *http.Request) string {
 	if m.trustProxy {
-		if xri := strings.TrimSpace(r.Header.Get("X-Real-Ip")); xri != "" {
-			return xri
-		}
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			parts := strings.Split(xff, ",")
 			for i := len(parts) - 1; i >= 0; i-- {
@@ -728,6 +726,9 @@ func (m *Manager) clientIP(r *http.Request) string {
 					return ip
 				}
 			}
+		}
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-Ip")); xri != "" {
+			return xri
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

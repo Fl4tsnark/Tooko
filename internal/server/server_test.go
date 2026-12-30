@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -4518,25 +4519,30 @@ func TestLoginRateLimitUsesRightmostXFFAndRealIP(t *testing.T) {
 		t.Fatalf("forged leftmost XFF bypassed rate limit: status=%d, want 429", status)
 	}
 
-	// X-Real-IP takes precedence over X-Forwarded-For.
+	// Spoofed X-Real-Ip must NOT bypass the rightmost X-Forwarded-For bucket.
+	if status := postLogin(map[string]string{
+		"X-Real-Ip":       "198.51.100.7",
+		"X-Forwarded-For": "203.0.113.9",
+	}); status != http.StatusTooManyRequests {
+		t.Fatalf("spoofed X-Real-Ip bypassed XFF rate limit: status=%d, want 429", status)
+	}
+
+	// X-Real-Ip still works as fallback when X-Forwarded-For is absent.
 	for i := 0; i < 10; i++ {
 		status := postLogin(map[string]string{
-			"X-Real-Ip":       "198.51.100.7",
-			"X-Forwarded-For": "203.0.113.9",
+			"X-Real-Ip": "198.51.100.7",
 		})
 		if status != http.StatusUnauthorized {
-			t.Fatalf("X-Real-Ip attempt %d: status=%d, want 401", i, status)
+			t.Fatalf("X-Real-Ip fallback attempt %d: status=%d, want 401", i, status)
 		}
 	}
 	if status := postLogin(map[string]string{
-		"X-Real-Ip":       "198.51.100.7",
-		"X-Forwarded-For": "192.0.2.50",
+		"X-Real-Ip": "198.51.100.7",
 	}); status != http.StatusTooManyRequests {
-		t.Fatalf("X-Real-Ip bucket not enforced: status=%d, want 429", status)
+		t.Fatalf("X-Real-Ip fallback bucket not enforced: status=%d, want 429", status)
 	}
 	if status := postLogin(map[string]string{
-		"X-Real-Ip":       "198.51.100.8",
-		"X-Forwarded-For": "203.0.113.9",
+		"X-Real-Ip": "198.51.100.8",
 	}); status != http.StatusUnauthorized {
 		t.Fatalf("new X-Real-Ip should not share exhausted bucket: status=%d, want 401", status)
 	}
@@ -5165,5 +5171,137 @@ func TestMaxBatchUnlimitedAllowsBatchBeyondDefaultFourTimesLimit(t *testing.T) {
 	status, res = postUploadParts(t, client, tsLimited.URL, files, "", false, false, "limited-batch")
 	if status != http.StatusRequestEntityTooLarge || res.Code != "batch_too_large" {
 		t.Fatalf("default 4x batch limit: status=%d res=%+v", status, res)
+	}
+}
+
+func TestDynamicSnapshotConcurrentUpsertRace(t *testing.T) {
+	mgr, err := auth.NewWithSpaces(t.TempDir(), []config.SpaceConfig{
+		{ID: "default", Password: "admin-password"},
+	}, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, salt, iters, err := auth.HashDynamicPassword("guest-password-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := store.DynamicSpace{
+		SpaceID:        "guest",
+		PasswordHash:   hash,
+		PasswordSalt:   salt,
+		PasswordIters:  iters,
+		SessionVersion: 1,
+	}
+	if err := mgr.UpsertDynamicSpace(base); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ver := 2
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				updated := base
+				updated.Disabled = ver%2 == 0
+				updated.SessionVersion = ver
+				ver++
+				_ = mgr.UpsertDynamicSpace(updated)
+			}
+		}
+	}()
+
+	for i := 0; i < 6; i++ {
+		_, _ = mgr.MatchPasswordContext(context.Background(), "wrong-password")
+		_ = mgr.CheckPasswordAvailableContext(context.Background(), "another-password")
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestRemovedEnvSpaceBlocksPublicShare(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg1 := config.Config{
+		Port: "0", DataDir: dataDir, FileRetentionDays: 7,
+		MaxUploadMB: 10, MaxBatchMB: 10, SessionDays: 0, TrustProxy: false,
+		Spaces: []config.SpaceConfig{
+			{ID: "default", Password: "default-pass"},
+			{ID: "work", Password: "work-pass"},
+		},
+	}
+	ts1, _, st1, _ := newTestEnvFromConfig(t, cfg1)
+
+	workClient := loginClient(t, ts1.URL, "work-pass")
+	status, upRes := postUploadParts(t, workClient, ts1.URL, []uploadFilePart{
+		{Name: "doc.txt", Data: []byte("secret-work-doc")},
+	}, "caption", false, false, "removed-env-share")
+	if status != http.StatusCreated || len(upRes.Messages) != 1 || len(upRes.Messages[0].Attachments) != 1 {
+		t.Fatalf("upload failed: status=%d res=%+v", status, upRes)
+	}
+	msgID := upRes.Messages[0].ID
+	attID := upRes.Messages[0].Attachments[0].ID
+
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/messages/%d/share", ts1.URL, msgID), strings.NewReader(`{"ttlMinutes":60}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := workClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shareRes struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&shareRes); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || shareRes.Token == "" {
+		t.Fatalf("create share: status=%d token=%q", resp.StatusCode, shareRes.Token)
+	}
+
+	ts1.Close()
+	_ = st1.Close()
+
+	// Restart server with "work" removed from TOOKO_SPACES.
+	cfg2 := cfg1
+	cfg2.Spaces = []config.SpaceConfig{
+		{ID: "default", Password: "default-pass"},
+	}
+	ts2, _, _, _ := newTestEnvFromConfig(t, cfg2)
+	anon := &http.Client{}
+
+	pageResp, err := anon.Get(ts2.URL + "/s/" + shareRes.Token + "?lang=en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBody, _ := io.ReadAll(pageResp.Body)
+	_ = pageResp.Body.Close()
+	if pageResp.StatusCode != http.StatusGone || strings.Contains(string(pageBody), "caption") {
+		t.Fatalf("removed env space share page leaked: status=%d body=%q", pageResp.StatusCode, string(pageBody))
+	}
+
+	fileResp, err := anon.Get(ts2.URL + "/s/" + shareRes.Token + "/file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = fileResp.Body.Close()
+	if fileResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("removed env space share file leaked: status=%d, want 404", fileResp.StatusCode)
+	}
+
+	attResp, err := anon.Get(fmt.Sprintf("%s/s/%s/file/%d", ts2.URL, shareRes.Token, attID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = attResp.Body.Close()
+	if attResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("removed env space share attachment leaked: status=%d, want 404", attResp.StatusCode)
 	}
 }

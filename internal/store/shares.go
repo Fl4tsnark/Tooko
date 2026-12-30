@@ -162,9 +162,14 @@ func (s *Store) ResolvePublicShare(token string, nowMs int64) (*Share, *Message,
 }
 
 func (s *Store) ResolvePublicShareAttachment(token string, attID int64, nowMs int64) (*Attachment, error) {
+	att, _, err := s.ResolvePublicShareAttachmentWithSpace(token, attID, nowMs)
+	return att, err
+}
+
+func (s *Store) ResolvePublicShareAttachmentWithSpace(token string, attID int64, nowMs int64) (*Attachment, string, error) {
 	row := s.db.QueryRow(
 		`SELECT a.id, a.message_id, a.file_name, a.file_path, a.file_size,
-		        a.mime_type, a.width, a.height, a.sort_order
+		        a.mime_type, a.width, a.height, a.sort_order, m.space_id
 		 FROM shares s
 		 JOIN messages m ON m.id = s.message_id
 		 JOIN attachments a ON a.message_id = m.id
@@ -174,14 +179,20 @@ func (s *Store) ResolvePublicShareAttachment(token string, attID int64, nowMs in
 		   AND NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.space_id = m.space_id AND sp.disabled = 1)`,
 		token, attID, nowMs,
 	)
-	att, err := scanAttachment(row)
+	var att Attachment
+	var spaceID string
+	err := row.Scan(
+		&att.ID, &att.MessageID, &att.FileName, &att.FilePath, &att.FileSize,
+		&att.MimeType, &att.Width, &att.Height, &att.SortOrder, &spaceID,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, "", nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return &att, nil
+	att.Type = attachmentTypeForMIME(att.MimeType)
+	return &att, spaceID, nil
 }
 
 func (s *Store) PruneExpiredShares(nowMs int64) (int64, error) {

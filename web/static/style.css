@@ -1337,13 +1337,13 @@ html[lang="en"] .storage-largest-item {
 }
 
 .item-row.is-dragging {
-  border-top-color: var(--text-tertiary);
-  border-right-color: var(--text-tertiary);
-  border-bottom-color: var(--text-tertiary);
+  border-top-color: var(--text);
+  border-right-color: var(--text);
+  border-bottom-color: var(--text);
 }
 
 .gallery-item.is-dragging {
-  border-color: var(--text-tertiary);
+  border-color: var(--text);
 }
 
 [data-theme="dark"] .item-row.is-dragging,

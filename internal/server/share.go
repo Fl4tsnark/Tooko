@@ -392,7 +392,7 @@ func (s *Server) handleViewShare(w http.ResponseWriter, r *http.Request) {
 		s.renderShareExpired(w, r)
 		return
 	}
-	if share == nil || msg == nil {
+	if share == nil || msg == nil || !s.auth.HasSpace(msg.SpaceID) || s.auth.IsSpaceDisabled(msg.SpaceID) {
 		s.renderShareExpired(w, r)
 		return
 	}
@@ -449,7 +449,7 @@ func (s *Server) handleServeSharedFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if share == nil || msg == nil {
+	if share == nil || msg == nil || !s.auth.HasSpace(msg.SpaceID) || s.auth.IsSpaceDisabled(msg.SpaceID) {
 		http.NotFound(w, r)
 		return
 	}
@@ -469,13 +469,13 @@ func (s *Server) handleServeSharedAttachment(w http.ResponseWriter, r *http.Requ
 		http.NotFound(w, r)
 		return
 	}
-	att, err := s.store.ResolvePublicShareAttachment(token, attID, time.Now().UnixMilli())
+	att, spaceID, err := s.store.ResolvePublicShareAttachmentWithSpace(token, attID, time.Now().UnixMilli())
 	if err != nil {
 		log.Printf("resolve share attachment error: %v", err)
 		http.NotFound(w, r)
 		return
 	}
-	if att == nil || att.FilePath == "" {
+	if att == nil || att.FilePath == "" || !s.auth.HasSpace(spaceID) || s.auth.IsSpaceDisabled(spaceID) {
 		http.NotFound(w, r)
 		return
 	}

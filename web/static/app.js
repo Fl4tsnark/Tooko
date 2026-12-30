@@ -1,5 +1,5 @@
-import { applyStaticI18n, localizeError, t, toggleLang } from './i18n.js?v=45';
-import { renderQRSvg } from './qr.js?v=45';
+import { applyStaticI18n, localizeError, t, toggleLang } from './i18n.js?v=47';
+import { renderQRSvg } from './qr.js?v=47';
 
 const $ = (id) => document.getElementById(id);
 
@@ -63,6 +63,7 @@ const state = {
   wakeupTrailingTimer: null,
   syncInFlight: false,
   syncPendingAgain: false,
+  loadingMore: false,
   mutationVersion: 0,
   editingId: null,
   activeEditCancel: null,
@@ -115,7 +116,7 @@ const ICONS = {
 };
 
 const isTouchDevice = () =>
-  window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+  window.matchMedia('(hover: none) and (pointer: coarse)').matches;
 
 function compareItems(a, b) {
   if (Boolean(a.completed) !== Boolean(b.completed)) return a.completed ? 1 : -1;
@@ -1144,6 +1145,9 @@ function resetWorkspaceState() {
   clearTimeout(state.searchTimer);
   state.searchTimer = null;
   state.syncPendingAgain = false;
+  state.loadingMore = false;
+  const loadMoreResetBtn = $('load-more-btn');
+  if (loadMoreResetBtn) loadMoreResetBtn.disabled = false;
   state.mutationVersion = 0;
   state.seenCreatedIds.clear();
 
@@ -1571,14 +1575,16 @@ async function fetchSyncWindow(filterAtStart, queryAtStart, targetCount, gen, li
       first = false;
     }
     const msgs = data.messages || [];
+    let added = 0;
     for (const msg of msgs) {
       if (!seen.has(msg.id)) {
         seen.add(msg.id);
         collected.push(msg);
+        added += 1;
       }
     }
     hasMore = Boolean(data.hasMore);
-    if (msgs.length === 0) break;
+    if (msgs.length === 0 || added === 0) break;
   }
   return { messages: collected, hasMore, stats, pinnedCount };
 }
@@ -1786,14 +1792,23 @@ function handleWsEvent(env) {
 
 /* ---------- Initial Load & Incremental Helpers ---------- */
 async function loadItems({ reset = false, before = 0 } = {}) {
+  if (!reset && state.loadingMore) return;
   if (reset) {
     state.listGeneration += 1;
     state.seenCreatedIds.clear();
     state.pinnedAutoLoadCount = 0;
     state.pinnedAutoLoadInFlight = false;
+    state.loadingMore = false;
+    const loadMoreBtn = $('load-more-btn');
+    if (loadMoreBtn) loadMoreBtn.disabled = false;
+  } else {
+    state.loadingMore = true;
+    const loadMoreBtn = $('load-more-btn');
+    if (loadMoreBtn) loadMoreBtn.disabled = true;
   }
   const gen = state.authGeneration;
   const listGen = state.listGeneration;
+  const mutVerAtStart = state.mutationVersion;
   const params = new URLSearchParams();
   if (state.filterType !== 'all') params.set('type', state.filterType);
   if (state.searchQuery) params.set('q', state.searchQuery);
@@ -1803,6 +1818,10 @@ async function loadItems({ reset = false, before = 0 } = {}) {
   try {
     const data = await apiFetch(`/api/messages?${params.toString()}`);
     if (gen !== state.authGeneration || listGen !== state.listGeneration) return;
+    if (reset && mutVerAtStart !== state.mutationVersion) {
+      syncIncremental();
+      return;
+    }
     state.hasMore = Boolean(data.hasMore);
     if (typeof data.pinnedCount === 'number') state.pinnedCount = data.pinnedCount;
     state.stats = data.stats || null;
@@ -1816,6 +1835,7 @@ async function loadItems({ reset = false, before = 0 } = {}) {
     } else {
       const older = (data.messages || []).filter((m) => !state.itemNodes.has(m.id));
       if (older.length > 0) {
+        state.mutationVersion += 1;
         state.items.push(...older);
         appendItemsIncrementally(older);
       } else {
@@ -1826,6 +1846,12 @@ async function loadItems({ reset = false, before = 0 } = {}) {
   } catch (err) {
     if (gen !== state.authGeneration || listGen !== state.listGeneration) return;
     showNotice(err.message);
+  } finally {
+    if (!reset && gen === state.authGeneration && listGen === state.listGeneration) {
+      state.loadingMore = false;
+      const loadMoreBtn = $('load-more-btn');
+      if (loadMoreBtn) loadMoreBtn.disabled = false;
+    }
   }
 }
 
@@ -3136,9 +3162,29 @@ function startInlineEdit(item, row, contentEl, footEl) {
   ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 
+const buttonDoneState = new WeakMap();
+
+function flashButtonDone(btn, durationMs = 1400, doneTitle = null) {
+  if (!btn) return;
+  let saved = buttonDoneState.get(btn);
+  if (saved) {
+    clearTimeout(saved.timer);
+  } else {
+    saved = { html: btn.innerHTML, title: btn.title, timer: null };
+    buttonDoneState.set(btn, saved);
+  }
+  btn.innerHTML = ICONS.check;
+  btn.classList.add('done');
+  if (doneTitle !== null) btn.title = doneTitle;
+  saved.timer = setTimeout(() => {
+    buttonDoneState.delete(btn);
+    btn.innerHTML = saved.html;
+    btn.classList.remove('done');
+    if (doneTitle !== null) btn.title = saved.title;
+  }, durationMs);
+}
+
 async function handleShareClick(id, btn) {
-  const prevHTML = btn.innerHTML;
-  const prevTitle = btn.title;
   btn.disabled = true;
   try {
     const data = await apiFetch(`/api/messages/${id}/share`, {
@@ -3148,14 +3194,7 @@ async function handleShareClick(id, btn) {
     });
     const shareURL = `${location.origin}${data.url}`;
     await writeClipboardText(shareURL);
-    btn.innerHTML = ICONS.check;
-    btn.classList.add('done');
-    btn.title = t('copied');
-    setTimeout(() => {
-      btn.innerHTML = prevHTML;
-      btn.classList.remove('done');
-      btn.title = prevTitle;
-    }, 2000);
+    flashButtonDone(btn, 2000, t('copied'));
   } catch (err) {
     showNotice(localizeError(err.message) || t('createShareFailed'));
   } finally {
@@ -3182,15 +3221,7 @@ async function writeClipboardText(text) {
 async function copyTextSilent(text, btn) {
   try {
     await writeClipboardText(text);
-    if (btn) {
-      const prevHTML = btn.innerHTML;
-      btn.innerHTML = ICONS.check;
-      btn.classList.add('done');
-      setTimeout(() => {
-        btn.innerHTML = prevHTML;
-        btn.classList.remove('done');
-      }, 1400);
-    }
+    flashButtonDone(btn, 1400);
   } catch {
     showNotice(t('copyFailed'));
   }
@@ -3202,7 +3233,6 @@ async function copyFileSilent(item, btn, att = null) {
     await copyTextSilent(fileName, btn);
     return;
   }
-  const prevHTML = btn.innerHTML;
   btn.disabled = true;
   try {
     const res = await fetch(attachmentUrl(item.id, att), { credentials: 'same-origin' });
@@ -3217,12 +3247,7 @@ async function copyFileSilent(item, btn, att = null) {
     if (!res.ok) throw new Error(t('copyFailed'));
     const text = await res.text();
     await writeClipboardText(text);
-    btn.innerHTML = ICONS.check;
-    btn.classList.add('done');
-    setTimeout(() => {
-      btn.innerHTML = prevHTML;
-      btn.classList.remove('done');
-    }, 1400);
+    flashButtonDone(btn, 1400);
   } catch {
     showNotice(t('copyFailed'));
   } finally {
@@ -3235,7 +3260,6 @@ async function copyImageSilent(id, btn, att = null) {
     showNotice(t('copyImageUnsupported'));
     return;
   }
-  const prevHTML = btn.innerHTML;
   btn.disabled = true;
   try {
     const res = await fetch(attachmentUrl(id, att), { credentials: 'same-origin' });
@@ -3251,12 +3275,7 @@ async function copyImageSilent(id, btn, att = null) {
     const blob = await res.blob();
     const pngBlob = blob.type === 'image/png' ? blob : await convertBlobToPNG(blob);
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-    btn.innerHTML = ICONS.check;
-    btn.classList.add('done');
-    setTimeout(() => {
-      btn.innerHTML = prevHTML;
-      btn.classList.remove('done');
-    }, 1400);
+    flashButtonDone(btn, 1400);
   } catch {
     showNotice(t('copyImageFailed'));
   } finally {
@@ -3282,16 +3301,17 @@ function convertBlobToPNG(blob) {
 }
 
 async function handlePasteAndSend() {
+  if (state.uploadingQueue || state.sendingText) return;
   if (!navigator.clipboard || !window.isSecureContext) {
     $('msg-input').focus();
     showNotice(t('pasteDirect'));
     return;
   }
+  let files = [];
+  let textContent = '';
   try {
     if (navigator.clipboard.read) {
       const clipItems = await navigator.clipboard.read();
-      const files = [];
-      let textContent = '';
       for (const ci of clipItems) {
         const imgType = ci.types.find((t) => t.startsWith('image/'));
         if (imgType) {
@@ -3304,29 +3324,39 @@ async function handlePasteAndSend() {
           textContent = await blob.text();
         }
       }
-      if (files.length > 0) {
-        addPendingFiles(files);
-        if (textContent.trim() && !$('msg-input').value.trim()) {
-          $('msg-input').value = textContent.trim();
-          saveDraft($('msg-input').value);
-          autoResizeInput();
-        }
-        $('msg-input').focus();
-        return;
-      }
-      if (textContent.trim()) {
-        await sendTextMessage(textContent, false);
-        return;
-      }
-      showNotice(t('clipboardEmpty'));
-      return;
+    } else {
+      textContent = await navigator.clipboard.readText();
     }
-    const text = await navigator.clipboard.readText();
-    if (!text.trim()) { showNotice(t('clipboardEmpty')); return; }
-    await sendTextMessage(text, false);
   } catch {
     $('msg-input').focus();
     showNotice(t('clipboardDenied'));
+    return;
+  }
+
+  if (files.length > 0) {
+    addPendingFiles(files);
+    if (textContent.trim() && !$('msg-input').value.trim()) {
+      $('msg-input').value = textContent.trim();
+      saveDraft($('msg-input').value);
+      autoResizeInput();
+    }
+    $('msg-input').focus();
+    return;
+  }
+  if (!textContent.trim()) {
+    showNotice(t('clipboardEmpty'));
+    return;
+  }
+  if (state.uploadingQueue || state.sendingText) return;
+  state.sendingText = true;
+  syncSendButton();
+  try {
+    await sendTextMessage(textContent, false);
+  } catch (err) {
+    if (err && err.message) showNotice(localizeError(err.message));
+  } finally {
+    state.sendingText = false;
+    syncSendButton();
   }
 }
 
@@ -5123,12 +5153,15 @@ function finishDrag(commit = true) {
       );
       applyOptimisticReorder(affectedIds);
       state.listGeneration += 1;
+      const reorderAuthGen = state.authGeneration;
+      const reorderListGen = state.listGeneration;
       syncPinnedHeader();
       reorderPromise = apiFetch('/api/messages/reorder', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: affectedIds }),
       }).catch(() => {
+        if (reorderAuthGen !== state.authGeneration || reorderListGen !== state.listGeneration) return;
         for (const [id, sortOrder] of prevOrders) {
           const item = state.items.find((m) => m.id === id);
           if (item) item.sortOrder = sortOrder;
